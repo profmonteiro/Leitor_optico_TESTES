@@ -18,10 +18,10 @@
     #status.erro { border-color: #ff5252; color: #ff5252; background: #2a1212; }
     .viewport {
       position: relative; width: 100%; max-width: 520px; border-radius: 14px;
-      overflow: hidden; background: #000; border: 2px solid #2c2c2c; aspect-ratio: 16 / 9;
+      overflow: hidden; background: #000; border: 2px solid #2c2c2c; aspect-ratio: 4 / 3;
     }
     .viewport video, .viewport canvas {
-      position: absolute; inset: 0; width: 100%; height: 100%; display: block; object-fit: fill;
+      position: absolute; inset: 0; width: 100%; height: 100%; display: block; object-fit: contain;
     }
     .viewport canvas { pointer-events: none; }
     #perf { width: 100%; max-width: 520px; margin-top: 6px; font-size: 0.72rem; color: #777; text-align: right; }
@@ -82,25 +82,17 @@
    ===================================================================== */
 
 // ---------- Regras de negócio ----------
-// Validação cruzada / fallback quando o QR traz só o TIPO ou ID.
+// Validação cruzada / fallback quando o QR traz só o TIPO.
 const GABARITOS_JSON = {
-  TIPO_A: { 4: 'D', 5: 'A' },
-  TIPO_B: { 4: 'B', 5: 'C' },
-  TIPO_C: { 4: 'A', 5: 'E' },
-  TIPO_D: { 4: 'E', 5: 'D' },
-  'CALC1-T3-EC-T2-V1': { 4: 'D', 5: 'A' },
-  'CALC1-T3-EC-T2-V2': { 4: 'B', 5: 'C' },
-  'CALC1-T3-EC-T2-V3': { 4: 'A', 5: 'E' },
-  'CALC1-T3-EC-T2-V4': { 4: 'E', 5: 'D' }
+  TIPO_A: { 4: 'C', 5: 'B' },
+  TIPO_B: { 4: 'A', 5: 'D' },
+  TIPO_C: { 4: 'E', 5: 'A' },
+  TIPO_D: { 4: 'B', 5: 'E' }
 };
 const PONTOS_PADRAO = { 4: 2.0, 5: 1.5 };
 
 // ---------- Geometria do cartão (unidades do TikZ; origem = centro da âncora superior esquerda) ----------
-// Âncoras (centros) TikZ:
-// Top-Left:     (-0.5 + 0.2)/2 = -0.15, (5.2 + 5.9)/2 = 5.55
-// Top-Right:    (12.3 + 13.0)/2 = 12.65, (5.2 + 5.9)/2 = 5.55
-// Bottom-Left:  (-0.5 + 0.2)/2 = -0.15, (-0.7 + 0.0)/2 = -0.35
-// Bottom-Right: (12.3 + 13.0)/2 = 12.65, (-0.7 + 0.0)/2 = -0.35
+// Âncoras (centros) TikZ: (-0.15,5.55) (12.65,5.55) (-0.15,-0.35) (12.65,-0.35)
 // x_cartão = x_tikz + 0.15 ; y_cartão = 5.55 - y_tikz
 const GEO = {
   W: 12.8, H: 5.9,
@@ -108,14 +100,13 @@ const GEO = {
   colunas: [4.8, 6.3, 7.8, 9.3, 10.8].map(x => x + 0.15),
   letras: ['A', 'B', 'C', 'D', 'E'],
   R: 0.26,
-  // Região do QR: nó em (12.15, 5.15) anchor=north east -> x_tikz em [10.55, 12.15], y_tikz em [3.55, 5.15]
-  // Em coordenadas do cartão com folga:
+  // Região do QR (centro ≈ (11.49, 1.22), lado ≈ 1.63) com folga, sem tocar a âncora superior direita
   qr: { x0: 10.3, x1: 12.4, y0: 0.17, y1: 2.27 }
 };
 const QUESTOES = GEO.linhas.map(l => l.q);
 
 const CFG = {
-  larguraAnalise: 960,   // px máx. do quadro de análise
+  larguraAnalise: 1280,  // px máx. do lado maior do quadro de análise
   fatorTinta: 0.55,      // limiar = tinta + fator * (papel - tinta)
   preenchMin: 0.45,      // fração mínima do anel escuro para considerar marcada
   gapDupla: 0.25,        // diferença mínima entre a 1ª e a 2ª bolha para não ser dupla
@@ -156,8 +147,8 @@ function setStatus(msg, cls) { statusEl.className = cls || ''; statusEl.textCont
 
 // ---------- Utilidades ----------
 function iniciarBuffers(vw, vh) {
-  const aw = Math.min(vw, CFG.larguraAnalise);
-  const ah = Math.round(aw * vh / vw);
+  const f = Math.min(1, CFG.larguraAnalise / Math.max(vw, vh));
+  const aw = Math.round(vw * f), ah = Math.round(vh * f);
   B.aw = aw; B.ah = ah;
   acv.width = aw; acv.height = ah;
   overlay.width = aw; overlay.height = ah;
@@ -184,8 +175,7 @@ function formatarPts(v) {
 }
 
 // ---------- QR: interpretação ----------
-// Suporta formatos como:
-// ID-PROVA:CALC1-T3-EC-T2-V1;GAB:Q4D-Q5A;PTS:Q4=2.0-Q5=1.5
+// Formato: ID-PROVA:CALC1-P2-EC-T1-TIPO-A;GAB:Q4C-Q5B;PTS:Q4=2.0-Q5=1.5
 function interpretarQR(texto) {
   const campos = {};
   texto.split(';').forEach(parte => {
@@ -193,16 +183,8 @@ function interpretarQR(texto) {
     if (i > 0) campos[parte.slice(0, i).trim().toUpperCase()] = parte.slice(i + 1).trim();
   });
   const id = (campos['ID-PROVA'] || '').toUpperCase();
-  
   const mTipo = id.match(/TIPO[-_ ]?([ABCD])/);
-  const mV = id.match(/[-_ ]?V([1-4])\b/);
-  let tipo = null;
-  if (mTipo) {
-    tipo = 'TIPO_' + mTipo[1];
-  } else if (mV) {
-    const mapaV = { '1': 'TIPO_A', '2': 'TIPO_B', '3': 'TIPO_C', '4': 'TIPO_D' };
-    tipo = mapaV[mV[1]];
-  }
+  const tipo = mTipo ? 'TIPO_' + mTipo[1] : null;
 
   const gab = {};
   let m;
@@ -219,23 +201,22 @@ function interpretarQR(texto) {
   return { id, tipo, gab, temGab: Object.keys(gab).length > 0, pts, temPts };
 }
 
-// GAB do QR é a fonte principal; o JSON por TIPO/ID é fallback e validação cruzada.
+// GAB do QR é a fonte principal; o JSON por TIPO é fallback e validação cruzada.
 function resolverGabarito(info) {
-  const json = (info.tipo && GABARITOS_JSON[info.tipo]) || GABARITOS_JSON[info.id] || null;
+  const json = info.tipo ? GABARITOS_JSON[info.tipo] : null;
   if (!info.temGab && !json) return null;
   const gab = {};
   let fonte, aviso = false;
-  const rotuloTipo = info.tipo ? info.tipo.replace('_', ' ') : info.id;
   if (info.temGab) {
     Object.assign(gab, info.gab);
     fonte = 'QR Code (GAB)';
     if (json) {
       const diverge = QUESTOES.some(q => gab[q] && json[q] && gab[q] !== json[q]);
-      fonte += diverge ? ' — ATENÇÃO: diverge do gabarito JSON de ' + rotuloTipo : ' + conferido com JSON';
+      fonte += diverge ? ' — ATENÇÃO: diverge do gabarito JSON de ' + info.tipo : ' + conferido com JSON';
       aviso = diverge;
     }
   } else {
-    fonte = 'Gabarito JSON local (' + rotuloTipo + ') — QR sem GAB';
+    fonte = 'Gabarito JSON local (' + info.tipo + ') — QR sem GAB';
     aviso = true;
   }
   if (json) QUESTOES.forEach(q => { if (!gab[q] && json[q]) gab[q] = json[q]; });
@@ -252,15 +233,19 @@ async function iniciarCamera() {
   }
   try {
     const stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
       audio: false
     });
     video.srcObject = stream;
-    try { // foco contínuo, quando suportado
-      await stream.getVideoTracks()[0].applyConstraints({ advanced: [{ focusMode: 'continuous' }] });
-    } catch (_) {}
-    await new Promise(r => { video.onloadedmetadata = r; });
+    // Registrar a espera ANTES de qualquer outro await (o evento pode disparar a qualquer momento)
+    if (video.readyState < 1 || !video.videoWidth) {
+      await new Promise(r => video.addEventListener('loadedmetadata', r, { once: true }));
+    }
     await video.play();
+    // foco contínuo, quando suportado (sem bloquear a inicialização)
+    try {
+      stream.getVideoTracks()[0].applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+    } catch (_) {}
     iniciarBuffers(video.videoWidth, video.videoHeight);
     $('viewport').style.aspectRatio = video.videoWidth + ' / ' + video.videoHeight;
     setStatus('Aponte a câmera para o cartão');
@@ -660,7 +645,7 @@ function exibirResultado(respostas, ms) {
   }).join('');
 
   nota = Math.round(nota * 100) / 100;
-  $('modeloTexto').textContent = E.info.tipo ? 'Modelo identificado: ' + E.info.tipo.replace('_', ' ') : 'Prova: ' + (E.info.id || '—');
+  $('modeloTexto').textContent = E.info.tipo ? 'Modelo identificado: ' + E.info.tipo : 'Prova: ' + (E.info.id || '—');
   $('notaTexto').textContent = `Nota: ${formatarPts(nota)} / ${formatarPts(total)}`;
   $('subNota').textContent = `Acertos: ${acertos} / ${respostas.length}`;
   const f = $('fonteProva');
